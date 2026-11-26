@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block titulo %}Voz{% endblock %}
+{% block conteudo %}
+<h1>Voz</h1>
+<p class="sub">Gere áudio com vozes cadastradas e autorizadas, usando os modelos de voz publicados no gateway.
+  Cada geração é uma chamada real ao gateway (aparece no consumo e nos <a href="/logs">Logs</a>), mas fora dos
+  limites de uma chave sk-. As vozes cadastradas aqui pertencem ao painel: as chaves dos consumidores
+  cadastram as suas pela API (<code>POST /v1/voices</code>).</p>
+
+{% if erro %}<p class="aviso erro">{{ erro }}</p>{% endif %}
+
+<section class="voz-bloco" data-voz>
+  <h2>Gerar áudio</h2>
+  {% if not modelos %}
+  <p class="aviso erro">Nenhum modelo de voz publicado no gateway (veja <code>forge-voz/scripts/publicar-no-gateway.sh</code>).</p>
+  {% elif not vozes %}
+  <p class="aviso atencao">Nenhuma voz cadastrada ainda.{% if usuario.papel == 'admin' %} Cadastre uma abaixo.{% else %} Peça a um administrador para cadastrar.{% endif %}</p>
+  {% else %}
+  <form class="voz-gerar" data-voz-form>
+    {{ m.csrf() }}
+    <div class="voz-linha">
+      <label>Voz
+        <select name="voz_id" required>
+          {% for v in vozes %}<option value="{{ v.id }}">{{ v.nome }} · {{ v.id }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Modelo
+        <select name="modelo" required>
+          {% for mo in modelos %}<option value="{{ mo.nome }}">{{ mo.nome }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Formato
+        <select name="formato">
+          <option value="mp3">MP3</option>
+          <option value="wav">WAV</option>
+        </select>
+      </label>
+      <span class="selo neutro" data-estado title="A primeira geração inclui a carga do modelo na memória.">…</span>
+    </div>
+    <label>Texto
+      <textarea name="texto" rows="5" maxlength="{{ max_texto }}" required
+                placeholder="Escreva o texto a ser narrado. Textos longos são divididos em trechos de frases inteiras."></textarea>
+      <span class="dica"><span data-contador>0</span>/{{ max_texto }} caracteres</span>
+    </label>
+    <div class="linha-botoes">
+      <button type="submit" data-gerar>Gerar</button>
+      <span class="dica" data-progresso aria-live="polite"></span>
+    </div>
+    <p class="aviso erro" data-erro hidden></p>
+    <div class="voz-resultado" data-resultado hidden>
+      <audio controls data-player></audio>
+      <a class="botao secundario" data-download download>Baixar</a>
+      <span class="dica" data-metricas></span>
+    </div>
+  </form>
+  {% endif %}
+</section>
+
+<section class="voz-bloco">
+  <h2>Vozes cadastradas</h2>
+  <div class="tabela"><table>
+    <thead><tr><th>Nome</th><th>voz_id</th><th>Titular</th><th>Termo</th><th class="num">Amostra</th><th>Transcrição</th><th>Cadastrada em</th>{% if usuario.papel == 'admin' %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for v in vozes %}
+      <tr>
+        <td>{{ v.nome }}</td>
+        <td class="mono">{{ v.id }}</td>
+        <td>{{ v.titular }}</td>
+        <td>{{ v.termo }}</td>
+        <td class="num">{{ v.duracao_s }} s</td>
+        <td>{{ 'sim' if v.ref_text else 'não' }}</td>
+        <td>{{ (v.criado_em or '')[:10] }}</td>
+        {% if usuario.papel == 'admin' %}
+        <td>
+          <details class="acao">
+            <summary>Remover</summary>
+            <form method="post" action="/voz/vozes/{{ v.id }}/remover">
+              {{ m.csrf() }}
+              <p class="dica">Apaga a amostra e o cadastro (ex.: o titular retirou a autorização). Não dá para desfazer.</p>
+              <button class="perigo">Remover {{ v.id }}</button>
+            </form>
+          </details>
+        </td>
+        {% endif %}
+      </tr>
+    {% else %}<tr><td colspan="8" class="vazio">Nenhuma voz cadastrada pelo painel.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+{% if usuario.papel == 'admin' %}
+<section class="voz-bloco">
+  <h2>Cadastrar voz</h2>
+  <p class="dica">A voz é dado pessoal. Só cadastre com <strong>autorização expressa e por escrito</strong> do titular.
+    O cadastro fica na <a href="/auditoria">Auditoria</a>.</p>
+  {{ m.erros(erros) }}
+  <form class="formulario" method="post" action="/voz/vozes" enctype="multipart/form-data" data-voz-cadastro>
+    {{ m.csrf() }}
+    <label>Amostra de voz
+      <input type="file" name="audio" accept=".wav,.mp3,audio/wav,audio/mpeg" required data-amostra>
+      <span class="dica">WAV ou MP3, de 10 a 20 s, só a pessoa falando, sem música nem ruído. Até {{ amostra_max_mb }} MB.
+        <span data-duracao></span></span>
+    </label>
+    <label>Nome da voz
+      <input name="nome" value="{{ form.nome }}" maxlength="80" required placeholder="Ex.: Narrador Academy">
+    </label>
+    <label>Transcrição da amostra
+      <textarea name="ref_text" rows="2" maxlength="1000" placeholder="Texto exatamente como falado na amostra.">{{ form.ref_text }}</textarea>
+      <span class="dica">Recomendado: melhora muito a clonagem no Qwen3-TTS.</span>
+    </label>
+    <label>Titular da voz
+      <input name="titular" value="{{ form.titular }}" maxlength="120" required placeholder="Nome de quem cedeu a voz">
+    </label>
+    <label>Referência do termo de autorização
+      <input name="termo" value="{{ form.termo }}" maxlength="200" required placeholder="Ex.: TERMO-2026-001">
+    </label>
+    <fieldset>
+      <legend>Autorização (LGPD)</legend>
+      <label><input type="checkbox" name="aceite" value="1" required>
+        Confirmo que o titular autorizou, por escrito, o uso da voz dele para síntese, conforme o termo informado.</label>
+    </fieldset>
+    <div><button>Cadastrar voz</button></div>
+  </form>
+</section>
+{% endif %}
+<script src="/static/voz.js" defer></script>
+{% endblock %}

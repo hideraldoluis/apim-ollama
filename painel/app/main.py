@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import db, downloads, rotinas
 from .autenticacao import Proibido, Redirecionar
-from .rotas import acesso, admin, chat, chaves, concierge, consumo, inicio, logs, modelos, usuarios
+from .rotas import acesso, admin, chat, chaves, concierge, consumo, inicio, logs, modelos, usuarios, voz
 from .web import render
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -29,10 +29,11 @@ async def ciclo_de_vida(app: FastAPI):
 app = FastAPI(lifespan=ciclo_de_vida, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
-for modulo in (acesso, inicio, chat, concierge, chaves, consumo, logs, modelos, usuarios, admin):
+for modulo in (acesso, inicio, chat, voz, concierge, chaves, consumo, logs, modelos, usuarios, admin):
     app.include_router(modulo.router)
 
-_CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+# media-src blob:: a página Voz toca o áudio gerado a partir de um Blob (nada externo).
+_CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; "
         "form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
 
 

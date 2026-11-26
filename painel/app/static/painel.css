@@ -247,3 +247,12 @@ tbody.grupo tr.detalhe meter { width: 80px; }
 .concierge-segredo { display: grid; gap: 6px; margin-top: 4px; padding: 8px; border: 1px dashed var(--erro); border-radius: var(--raio); }
 .concierge-segredo input { font-family: ui-monospace, monospace; }
 .linha-check { flex-direction: row; align-items: center; gap: 8px; color: var(--texto); }
+
+/* Voz */
+.voz-bloco { margin: 0 0 28px; }
+.voz-gerar { display: grid; gap: 12px; max-width: 900px; }
+.voz-linha { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+.voz-linha label { min-width: 160px; }
+.voz-resultado { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.voz-resultado audio { max-width: 100%; }
+.aviso-texto { color: var(--aviso); }

@@ -54,4 +54,6 @@ ACOES = {
     "concierge_confirmada": "Ação do concierge confirmada",
     "concierge_cancelada": "Ação do concierge cancelada",
     "concierge_falhou": "Ação do concierge falhou",
+    "voz_cadastrada": "Voz cadastrada (clonagem)",
+    "voz_removida": "Voz removida",
 }
