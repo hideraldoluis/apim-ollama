@@ -64,6 +64,7 @@ def modelos_gateway() -> list[dict]:
             "interno": interno,
             "ollama": interno[len(prefixo):] if prefixo else None,
             "embedding": info.get("mode") == "embedding" or interno.startswith("ollama/"),
+            "audio": info.get("mode") == "audio_speech",
         })
     return sorted(publicados, key=lambda m: m["nome"] or "")
 

@@ -38,6 +38,17 @@
 		reverse_proxy litellm:4000
 	}
 
+	# Voz (forge-voz): geracao passa pelo LiteLLM; cadastro de vozes vai ao gateway de voz.
+	@voz_fala path /v1/audio/speech
+	handle @voz_fala {
+		reverse_proxy litellm:4000
+	}
+
+	@voz_vozes path /v1/voices /v1/voices/*
+	handle @voz_vozes {
+		reverse_proxy voz:8000
+	}
+
 	# Tudo o mais (admin, UI, /key/*, /model/*, /metrics...) não é exposto na borda.
 	handle {
 		respond "Not found" 404

@@ -35,7 +35,7 @@ _INTERVALO_AGUARDANDO = 5.0
 
 def _modelos_chat() -> list[dict]:
     """Modelos de chat publicados, com os detalhes do Ollama e se estão carregados agora."""
-    publicados = [p for p in litellm.modelos_gateway() if not p["embedding"]]
+    publicados = [p for p in litellm.modelos_gateway() if not p["embedding"] and not p.get("audio")]
     try:
         instalados = {m["nome"]: m for m in ollama.instalados()}
         carregados = ollama.carregados()
