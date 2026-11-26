@@ -65,7 +65,13 @@
 {$SITE_ADDRESS:localhost}:8443 {
 	tls internal
 
-	request_body {
+	# Upload da amostra de voz (página Voz, até 5 MB + campos): limite maior só nesta rota.
+	@upload_voz path /voz/vozes
+	request_body @upload_voz {
+		max_size 6MB
+	}
+	@nao_upload_voz not path /voz/vozes
+	request_body @nao_upload_voz {
 		max_size 1MB
 	}
 

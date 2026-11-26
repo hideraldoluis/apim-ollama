@@ -205,6 +205,26 @@ pequena; resultados de ferramentas são truncados a 4 mil caracteres e a convers
   - exportações;
   - revisões de acesso.
 
+## Voz
+
+A tela **Voz** gera áudio com os modelos de voz publicados (serviço `forge-voz`, rede `voz:8000`) e
+gerencia as vozes cadastradas pelo painel. Mesmo mecanismo do Chat: a requisição sai com a **master key**
+pelo servidor do painel (a chave nunca vai ao navegador) e não passa pelos limites de uma chave `sk-`.
+
+- **Gerar áudio** (admin e leitor): voz, modelo de voz, texto (até 3000 caracteres), WAV ou MP3. Mostra o
+  selo `carregado`/`fora da memória`, um cronômetro durante a geração (a primeira chamada inclui a carga
+  do modelo, ~35 s), o player, o botão **Baixar** e o RTF (tempo de geração ÷ duração do áudio). Cada
+  geração é uma chamada real a `/v1/audio/speech` e aparece em **Logs** (modelo, situação, duração).
+- **Vozes cadastradas:** lista de `GET /v1/voices` da master key. As vozes do painel são compartilhadas
+  entre os usuários do painel; as chaves dos consumidores cadastram e veem só as suas pela API.
+- **Cadastrar voz** (só admin): amostra WAV/MP3 de 10 a 20 s (até 5 MB), nome, transcrição, **titular** e
+  **referência do termo** (obrigatórios) e o aceite da autorização. Auditado como "Voz cadastrada (clonagem)".
+- **Remover** (só admin): apaga amostra e cadastro no serviço de voz. Auditado como "Voz removida".
+- Erros com a mesma tabela do cliente `forge_voz.py`: 401 chave, 403 modelo não liberado, 503 serviço
+  indisponível, 429 limite, timeout na primeira chamada.
+
+O Caddy aceita corpo de até 6 MB só em `POST /voz/vozes` (upload da amostra); o resto do painel continua em 1 MB.
+
 ## Operação
 
 | Tarefa | Comando |
@@ -213,6 +233,7 @@ pequena; resultados de ferramentas são truncados a 4 mil caracteres e a convers
 | Reaplicar o schema | `docker compose up painel-init` (idempotente) |
 | Atualizar o painel após mudar o código | `docker compose up -d --build painel` |
 | Teste da liberação em massa (sem serviços externos) | `python painel/tests/test_modelos_chaves.py` |
+| Testes sem serviços externos (chat, voz, concierge, serviços) | `for t in painel/tests/test_*.py; do python $t; done` |
 | Teste ponta a ponta (ambiente de teste) | `python painel/tests/e2e.py` e `python painel/tests/e2e_modelos.py` (instruções nos arquivos) |
 
 O schema do painel fica no mesmo banco do LiteLLM e já entra no `pg_dump` descrito em [operacao.md](operacao.md#backup-e-restore).
