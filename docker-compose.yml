@@ -105,6 +105,9 @@ services:
       KEY_DEFAULT_RPM: ${KEY_DEFAULT_RPM:-}
       KEY_DEFAULT_PARALLEL: ${KEY_DEFAULT_PARALLEL:-}
       KEY_DEFAULT_DURATION: ${KEY_DEFAULT_DURATION:-}
+      # Chave interna do serviço de voz (mesmo valor de VOZ_INTERNAL_KEY no .env do forge-voz). A tela Voz
+      # usa a rota interna /admin/vozes: lista as vozes de todas as chaves e cadastra em nome de uma chave.
+      VOZ_INTERNAL_KEY: ${VOZ_INTERNAL_KEY:-}
     ports:
       # Somente loopback do host: acesso de emergência por túnel SSH.
       - "127.0.0.1:8080:8080"

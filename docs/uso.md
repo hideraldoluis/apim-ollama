@@ -10,7 +10,11 @@ A API é compatível com OpenAI. Rotas disponíveis:
 | POST | `/v1/chat/completions` | Chat (com ou sem streaming) |
 | POST | `/v1/completions` | Completion de texto |
 | POST | `/v1/embeddings` | Embeddings (se houver modelo de embeddings liberado) |
+| POST | `/v1/audio/speech` | Gera áudio com uma voz cadastrada (se houver modelo de voz liberado) |
+| POST, GET, PATCH, DELETE | `/v1/voices`, `/v1/voices/{id}` | Cadastro de vozes para clonagem (se houver modelo de voz liberado) |
 | GET | `/health/liveliness` | Verificação de disponibilidade (sem chave) |
+
+Para voz (clonagem e geração de áudio), veja o guia **Uso da API de voz** (`forge-voz/docs/uso.md`): mesmo endereço, mesma chave.
 
 Em `"model"`, use o nome público de um modelo liberado na sua chave. A lista está em `GET /v1/models` (abaixo) ou com o administrador do gateway.
 

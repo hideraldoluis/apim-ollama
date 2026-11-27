@@ -5,8 +5,8 @@
 <h1>Voz</h1>
 <p class="sub">Gere áudio com vozes cadastradas e autorizadas, usando os modelos de voz publicados no gateway.
   Cada geração é uma chamada real ao gateway (aparece no consumo e nos <a href="/logs">Logs</a>), mas fora dos
-  limites de uma chave sk-. As vozes cadastradas aqui pertencem ao painel: as chaves dos consumidores
-  cadastram as suas pela API (<code>POST /v1/voices</code>).</p>
+  limites de uma chave sk-. A lista mostra as vozes de todas as chaves: as cadastradas pela API
+  (<code>POST /v1/voices</code>) e as cadastradas aqui.</p>
 
 {% if erro %}<p class="aviso erro">{{ erro }}</p>{% endif %}
 
@@ -22,7 +22,7 @@
     <div class="voz-linha">
       <label>Voz
         <select name="voz_id" required>
-          {% for v in vozes %}<option value="{{ v.id }}">{{ v.nome }} · {{ v.id }}</option>{% endfor %}
+          {% for v in vozes %}<option value="{{ v.id }}">{{ v.nome }} · {{ v.dono_nome }} · {{ v.id }}</option>{% endfor %}
         </select>
       </label>
       <label>Modelo
@@ -60,12 +60,13 @@
 <section class="voz-bloco">
   <h2>Vozes cadastradas</h2>
   <div class="tabela"><table>
-    <thead><tr><th>Nome</th><th>voz_id</th><th>Titular</th><th>Termo</th><th class="num">Amostra</th><th>Transcrição</th><th>Cadastrada em</th>{% if usuario.papel == 'admin' %}<th></th>{% endif %}</tr></thead>
+    <thead><tr><th>Nome</th><th>voz_id</th><th>Chave dona</th><th>Titular</th><th>Termo</th><th class="num">Amostra</th><th>Transcrição</th><th>Cadastrada em</th>{% if usuario.papel == 'admin' %}<th></th>{% endif %}</tr></thead>
     <tbody>
     {% for v in vozes %}
       <tr>
         <td>{{ v.nome }}</td>
         <td class="mono">{{ v.id }}</td>
+        <td>{% if v.dono_token %}<a href="/chaves/{{ v.dono_token }}">{{ v.dono_nome }}</a>{% else %}{{ v.dono_nome }}{% endif %}</td>
         <td>{{ v.titular }}</td>
         <td>{{ v.termo }}</td>
         <td class="num">{{ v.duracao_s }} s</td>
@@ -84,7 +85,7 @@
         </td>
         {% endif %}
       </tr>
-    {% else %}<tr><td colspan="8" class="vazio">Nenhuma voz cadastrada pelo painel.</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="9" class="vazio">Nenhuma voz cadastrada.</td></tr>{% endfor %}
     </tbody>
   </table></div>
 </section>
@@ -98,9 +99,17 @@
   <form class="formulario" method="post" action="/voz/vozes" enctype="multipart/form-data" data-voz-cadastro>
     {{ m.csrf() }}
     <label>Amostra de voz
-      <input type="file" name="audio" accept=".wav,.mp3,audio/wav,audio/mpeg" required data-amostra>
-      <span class="dica">WAV ou MP3, de 10 a 20 s, só a pessoa falando, sem música nem ruído. Até {{ amostra_max_mb }} MB.
+      <input type="file" name="audio" accept=".wav,.mp3,.m4a,.ogg,.flac,.webm,audio/*" required data-amostra>
+      <span class="dica">WAV, MP3 ou M4A, de 10 a 20 s, só a pessoa falando, sem música nem ruído. Até {{ amostra_max_mb }} MB.
         <span data-duracao></span></span>
+    </label>
+    <label>Chave que vai usar a voz
+      <select name="dono">
+        <option value="">Painel (só para testes nesta tela)</option>
+        {% for k in chaves_voz %}<option value="{{ k.token }}" {% if form.dono == k.token %}selected{% endif %}>{{ k.alias }}</option>{% endfor %}
+      </select>
+      <span class="dica">Escolha a chave do consumidor para a voz aparecer em <code>GET /v1/voices</code> dessa chave.
+        Só aparecem chaves ativas com modelo de voz liberado.</span>
     </label>
     <label>Nome da voz
       <input name="nome" value="{{ form.nome }}" maxlength="80" required placeholder="Ex.: Narrador Academy">

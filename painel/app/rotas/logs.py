@@ -136,6 +136,15 @@ def _mensagens(prompt) -> list[dict]:
 def _texto_resposta(resposta) -> str | None:
     if not isinstance(resposta, dict):
         return None
+    if resposta.get("object") == "audio.speech":  # voz: o áudio não é guardado, só o resumo da geração
+        voz_ = resposta.get("voice")
+        voz_ = voz_.get("id") if isinstance(voz_, dict) else voz_
+        caracteres = (resposta.get("usage") or {}).get("input_characters")
+        situacao = "gerado" if resposta.get("status") == "success" else "não gerado (erro)"
+        return (f"Áudio {str(resposta.get('response_format') or 'mp3').upper()} {situacao} com a voz {voz_ or '—'}"
+                f" ({caracteres if caracteres is not None else '?'} caracteres"
+                f"{', velocidade ' + str(resposta['speed']) if resposta.get('speed') else ''}). "
+                "O arquivo de áudio não é armazenado.")
     try:
         escolha = resposta["choices"][0]
         return (escolha.get("message") or {}).get("content") or escolha.get("text")

@@ -366,13 +366,47 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- Funções de CONTEÚDO (prompt e resposta): executáveis só por painel_conteudo
 -- ---------------------------------------------------------------------------
+-- Prompt e resposta no formato do chat. Nas chamadas de voz (call_type speech/aspeech) o LiteLLM grava
+-- messages e response vazios (a resposta é áudio binário): o texto narrado está em proxy_server_request.input.
+-- Aqui ele vira uma mensagem "user", e a resposta vira um resumo do áudio gerado (o áudio não é guardado).
+create or replace function painel.conteudo_registro(
+    p_call_type text, p_request_id text, p_modelo text, p_status text, p_req jsonb, p_resposta jsonb,
+    p_inicio timestamp, p_fim timestamp
+)
+returns table (prompt jsonb, resposta jsonb)
+language plpgsql immutable set search_path = pg_catalog as $$
+begin
+    if p_call_type in ('speech', 'aspeech') then
+        return query select
+            case when p_req ? 'input'
+                 then jsonb_build_array(jsonb_build_object('role', 'user', 'content', p_req->>'input'))
+            end,
+            jsonb_strip_nulls(jsonb_build_object(
+                'id', p_request_id,
+                'model', p_modelo,
+                'object', 'audio.speech',
+                'voice', p_req->'voice',
+                'response_format', coalesce(p_req->>'response_format', 'mp3'),
+                'speed', p_req->'speed',
+                'status', p_status,
+                'usage', jsonb_build_object('input_characters', char_length(coalesce(p_req->>'input', ''))),
+                'duracao_ms', (extract(epoch from (p_fim - p_inicio)) * 1000)::bigint,
+                'created', extract(epoch from p_inicio)::bigint
+            ));
+    else
+        return query select p_req->'messages', p_resposta;
+    end if;
+end $$;
+
 create or replace function painel.log_conteudo(p_id text)
 returns table (prompt jsonb, resposta jsonb)
 language plpgsql stable security definer set search_path = pg_catalog, public as $$
 begin
     return query
-    select s.proxy_server_request->'messages', s.response::jsonb
-      from "LiteLLM_SpendLogs" s
+    select c.prompt, c.resposta
+      from "LiteLLM_SpendLogs" s, painel.conteudo_registro(s.call_type::text, s.request_id::text,
+               coalesce(nullif(s.model_group, ''), s.model)::text, s.status::text, s.proxy_server_request::jsonb,
+               s.response::jsonb, s."startTime", s."endTime") c
      where s.request_id = p_id;
 end $$;
 
@@ -386,8 +420,10 @@ declare
     v_ate   timestamp := p_ate at time zone 'UTC';
 begin
     return query
-    select s.request_id::text, s.proxy_server_request->'messages', s.response::jsonb
-      from "LiteLLM_SpendLogs" s
+    select s.request_id::text, c.prompt, c.resposta
+      from "LiteLLM_SpendLogs" s, painel.conteudo_registro(s.call_type::text, s.request_id::text,
+               coalesce(nullif(s.model_group, ''), s.model)::text, s.status::text, s.proxy_server_request::jsonb,
+               s.response::jsonb, s."startTime", s."endTime") c
      where s."startTime" >= v_desde and s."startTime" < v_ate
        and (p_alias  is null or s.metadata->>'user_api_key_alias' = p_alias)
        and (p_chave  is null or s.api_key = p_chave)
@@ -407,6 +443,7 @@ alter function painel.log(text)                                                 
 alter function painel.agregado_diario(date, date, text)                                 owner to painel_leitor_litellm;
 alter function painel.resumo_modelos(timestamptz, timestamptz)                          owner to painel_leitor_litellm;
 alter function painel.retencao()                                                        owner to painel_leitor_litellm;
+alter function painel.conteudo_registro(text, text, text, text, jsonb, jsonb, timestamp, timestamp) owner to painel_leitor_litellm;
 alter function painel.log_conteudo(text)                                                owner to painel_leitor_litellm;
 alter function painel.logs_conteudo(timestamptz, timestamptz, text, text, text, text, int) owner to painel_leitor_litellm;
 

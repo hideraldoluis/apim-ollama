@@ -13,7 +13,7 @@ import httpx
 from starlette.datastructures import UploadFile
 
 for nome, valor in (("PAINEL_DSN_APP", "postgresql://x@localhost/x"), ("PAINEL_DSN_CONTEUDO", "postgresql://x@localhost/x"),
-                    ("LITELLM_MASTER_KEY", "sk-master-de-teste")):
+                    ("LITELLM_MASTER_KEY", "sk-master-de-teste"), ("VOZ_INTERNAL_KEY", "sk-voz-interna-teste")):
     os.environ.setdefault(nome, valor)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -46,6 +46,11 @@ def falso_request(metodo, url, **kw):
 
 voz.httpx.request = falso_request
 rota._modelos_voz = lambda: [{"nome": "voz-qwen", "motor": "qwen3-tts"}]
+TOKEN_GROWTH = "a" * 64
+rota.consultas.chaves = lambda: [
+    {"token": TOKEN_GROWTH, "key_alias": "growth", "status": "ativa", "modelos_reais": ["voz-qwen", "faster"]},
+    {"token": "b" * 64, "key_alias": "so-chat", "status": "ativa", "modelos_reais": ["faster"]},
+    {"token": "c" * 64, "key_alias": "vencida", "status": "expirada", "modelos_reais": ["voz-qwen"]}]
 rota._pagina = lambda request, **kw: {"pagina": True, **kw}
 rota.auditoria.registrar = lambda *a, **k: auditados.append(a)
 rota.auth.ip_cliente = lambda request: "10.3.0.9"
@@ -58,7 +63,7 @@ def amostra(nome="a.wav", conteudo=b"RIFF....WAVE"):
 
 async def cadastrar(**campos):
     base = {"audio": amostra(), "nome": "Narrador", "titular": "Fulano", "termo": "TERMO-1", "ref_text": "Olá.",
-            "aceite": "1"}
+            "aceite": "1", "dono": ""}
     base.update(campos)
     return await rota.cadastrar(request=None, u=ADMIN, **base)
 
@@ -67,24 +72,53 @@ async def principal():
     # Cadastro: titular, termo e aceite são obrigatórios e nada chega ao serviço sem eles.
     for campo, valor, trecho in [("titular", "  ", "titular"), ("termo", "", "termo de autorização"),
                                  ("aceite", "", "autorização expressa"), ("audio", None, "amostra"),
-                                 ("audio", amostra("a.ogg"), "WAV ou MP3")]:
+                                 ("audio", amostra("a.txt"), "WAV, MP3, M4A")]:
         chamadas.clear()
         r = await cadastrar(**{campo: valor})
         ok(isinstance(r, dict) and r["status"] == 400 and any(trecho in e for e in r["erros"]) and not chamadas,
            f"cadastro sem {campo} válido: recusado antes de chamar o serviço")
 
-    respostas["POST v1/voices"] = httpx.Response(201, json={"id": "voz_0123456789abcdef", "duracao_s": 14.2})
+    respostas["POST admin/vozes"] = httpx.Response(201, json={"id": "voz_0123456789abcdef", "duracao_s": 14.2})
     chamadas.clear(); auditados.clear()
     r = await cadastrar()
     metodo, url, kw = chamadas[-1]
     ok(r.status_code == 303 and "voz_0123456789abcdef" in r.headers.get("set-cookie", ""), "cadastro ok: volta com o voz_id")
-    ok(kw["data"] == {"nome": "Narrador", "titular": "Fulano", "termo": "TERMO-1", "autorizacao": "true", "ref_text": "Olá."},
-       "cadastro envia os campos da API (termo, ref_text, autorizacao)")
-    ok(kw["headers"]["Authorization"] == "Bearer sk-master-de-teste", "usa a master key do lado do servidor (como o Chat)")
+    ok(kw["data"] == {"nome": "Narrador", "titular": "Fulano", "termo": "TERMO-1", "autorizacao": "true", "ref_text": "Olá.",
+                      "operador": "admin.teste"},
+       "cadastro sem chave escolhida: voz do painel, com os campos da API e o operador")
+    ok(url.endswith("/admin/vozes") and kw["headers"]["Authorization"] == "Bearer sk-voz-interna-teste",
+       "cadastro usa a rota interna /admin/vozes com a chave interna (nunca a master key)")
     ok(auditados and auditados[-1][0] == "voz_cadastrada" and auditados[-1][3] == "voz_0123456789abcdef",
        "cadastro fica na auditoria do painel")
 
-    respostas["POST v1/voices"] = httpx.Response(400, json={"error": {"message": "A amostra tem 2.0 s; envie de 3 a 30 s."}})
+    # Cadastro em nome de uma chave: só chaves ativas com modelo de voz.
+    chamadas.clear()
+    r = await cadastrar(dono=TOKEN_GROWTH)
+    ok(r.status_code == 303 and chamadas[-1][2]["data"]["dono"] == TOKEN_GROWTH, "cadastro para a chave growth envia o dono")
+    for token, motivo in [("b" * 64, "chave sem modelo de voz"), ("c" * 64, "chave expirada"), ("x", "token inexistente")]:
+        chamadas.clear()
+        r = await cadastrar(dono=token)
+        ok(isinstance(r, dict) and r["status"] == 400 and not chamadas, f"cadastro recusado: {motivo}")
+
+    # Lista: todas as vozes, com o nome da chave dona.
+    respostas["GET admin/vozes"] = httpx.Response(200, json={"data": [
+        {"id": "voz_1", "dono": TOKEN_GROWTH}, {"id": "voz_2", "dono": "painel"},
+        {"id": "voz_3", "dono": voz.hashlib.sha256(b"sk-master-de-teste").hexdigest()}, {"id": "voz_4", "dono": "d" * 64}]})
+    vozes_ = voz.listar()
+    rota._rotular_donos(vozes_)
+    ok([v["dono_nome"] for v in vozes_] == ["growth", "Painel", "Painel", "chave removida"],
+       "lista mostra a chave dona (painel, master key antiga e chave apagada)")
+    ok(vozes_[0]["dono_token"] == TOKEN_GROWTH and vozes_[1]["dono_token"] is None, "link só para chave existente")
+
+    voz.VOZ_INTERNAL_KEY, guardada = "", voz.VOZ_INTERNAL_KEY
+    try:
+        voz.listar()
+        ok(False, "sem VOZ_INTERNAL_KEY a lista avisa a configuração")
+    except voz.ErroVoz as e:
+        ok("VOZ_INTERNAL_KEY" in str(e), "sem VOZ_INTERNAL_KEY a lista avisa a configuração")
+    voz.VOZ_INTERNAL_KEY = guardada
+
+    respostas["POST admin/vozes"] = httpx.Response(400, json={"error": {"message": "A amostra tem 2.0 s; envie de 3 a 30 s."}})
     r = await cadastrar()
     ok(r["status"] == 400 and r["erros"] == ["A amostra tem 2.0 s; envie de 3 a 30 s."], "erro 400 do serviço mostrado ao usuário")
 

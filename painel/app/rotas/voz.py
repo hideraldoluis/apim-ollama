@@ -12,13 +12,15 @@ import time
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 
-from .. import auditoria, autenticacao as auth, litellm, voz
+from .. import auditoria, autenticacao as auth, consultas, litellm, voz
 from ..web import redirecionar, render
 
 router = APIRouter(prefix="/voz")
 
 _AMOSTRA_MAX_MB = 5
-_EXTENSOES = {".wav": "audio/wav", ".mp3": "audio/mpeg"}
+# O gateway converte com ffmpeg: qualquer formato comum de gravação (inclusive M4A do celular).
+_EXTENSOES = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg",
+              ".flac": "audio/flac", ".webm": "audio/webm"}
 _MAX_TEXTO = 3000
 
 
@@ -26,6 +28,22 @@ def _modelos_voz() -> list[dict]:
     """Modelos de voz publicados no gateway: nome público e motor interno (openai/qwen3-tts -> qwen3-tts)."""
     return [{"nome": m["nome"], "motor": m["interno"].removeprefix("openai/")}
             for m in litellm.modelos_gateway() if m.get("audio")]
+
+
+def _chaves_de_voz(modelos: list[dict]) -> list[dict]:
+    """Chaves sk- ativas com algum modelo de voz liberado: podem ser donas de uma voz cadastrada aqui."""
+    nomes = {m["nome"] for m in modelos}
+    return [{"token": k["token"], "alias": k["key_alias"] or k["token"][:12]} for k in consultas.chaves()
+            if k["status"] in ("ativa", "expirando") and nomes & set(k["modelos_reais"])]
+
+
+def _rotular_donos(vozes: list[dict]) -> None:
+    """Troca o hash da chave dona pelo nome da chave (ou "Painel") para exibir na tabela."""
+    nomes = {k["token"]: k["key_alias"] or k["token"][:12] for k in consultas.chaves()}
+    for v in vozes:
+        dono = v.get("dono") or ""
+        v["dono_nome"] = "Painel" if dono in voz.DONOS_PAINEL else nomes.get(dono, "chave removida")
+        v["dono_token"] = None if dono in voz.DONOS_PAINEL or dono not in nomes else dono
 
 
 def _texto(valor: str, campo: str, maximo: int, erros: list[str], obrigatorio: bool = True) -> str:
@@ -38,14 +56,16 @@ def _texto(valor: str, campo: str, maximo: int, erros: list[str], obrigatorio: b
 
 
 def _pagina(request: Request, *, erros: list[str] | None = None, form: dict | None = None, status: int = 200):
-    contexto = {"modelos": [], "vozes": [], "erro": None, "erros": erros or [], "form": form or {},
-                "amostra_max_mb": _AMOSTRA_MAX_MB, "max_texto": _MAX_TEXTO}
+    contexto = {"modelos": [], "vozes": [], "chaves_voz": [], "erro": None, "erros": erros or [],
+                "form": form or {}, "amostra_max_mb": _AMOSTRA_MAX_MB, "max_texto": _MAX_TEXTO}
     try:
         contexto["modelos"] = _modelos_voz()
+        contexto["chaves_voz"] = _chaves_de_voz(contexto["modelos"])
     except litellm.ErroLiteLLM as e:
         contexto["erro"] = str(e)
     try:
         contexto["vozes"] = voz.listar()
+        _rotular_donos(contexto["vozes"])
     except voz.ErroVoz as e:
         contexto["erro"] = contexto["erro"] or str(e)
     return render(request, "voz.html", contexto, status=status)
@@ -69,9 +89,18 @@ def estado(request: Request, u: dict = Depends(auth.usuario_logado)):
 @router.post("/vozes")
 async def cadastrar(request: Request, u: dict = Depends(auth.exigir_admin),
                     audio: UploadFile | None = File(None), nome: str = Form(""), titular: str = Form(""),
-                    termo: str = Form(""), ref_text: str = Form(""), aceite: str = Form("")):
+                    termo: str = Form(""), ref_text: str = Form(""), aceite: str = Form(""),
+                    dono: str = Form("")):
     erros: list[str] = []
-    form = {"nome": nome, "titular": titular, "termo": termo, "ref_text": ref_text}
+    form = {"nome": nome, "titular": titular, "termo": termo, "ref_text": ref_text, "dono": dono}
+    dono = dono.strip()
+    if dono:
+        try:
+            validos = {k["token"] for k in await asyncio.to_thread(_chaves_de_voz, _modelos_voz())}
+        except litellm.ErroLiteLLM as e:
+            validos, erros = set(), [str(e)]
+        if dono not in validos and not erros:
+            erros.append("A chave escolhida não existe mais ou não tem modelo de voz liberado.")
     nome = _texto(nome, "o nome da voz", 80, erros)
     titular = _texto(titular, "o titular da voz (quem cedeu a voz)", 120, erros)
     termo = _texto(termo, "a referência do termo de autorização", 200, erros)
@@ -80,9 +109,9 @@ async def cadastrar(request: Request, u: dict = Depends(auth.exigir_admin),
         erros.append("Confirme que há autorização expressa e por escrito do titular (termo assinado).")
     extensao = ("." + (audio.filename or "").rsplit(".", 1)[-1].lower()) if audio and "." in (audio.filename or "") else ""
     if audio is None or not audio.filename:
-        erros.append("Envie a amostra de voz (WAV ou MP3, de 10 a 20 s).")
+        erros.append("Envie a amostra de voz (WAV, MP3 ou M4A, de 10 a 20 s).")
     elif extensao not in _EXTENSOES:
-        erros.append("A amostra deve ser WAV ou MP3.")
+        erros.append("A amostra deve ser WAV, MP3, M4A, OGG, FLAC ou WEBM.")
     conteudo = b""
     if audio is not None and not erros:
         conteudo = await audio.read(_AMOSTRA_MAX_MB * 1024 * 1024 + 1)
@@ -95,19 +124,21 @@ async def cadastrar(request: Request, u: dict = Depends(auth.exigir_admin),
     try:
         # Chamadas bloqueantes (httpx síncrono) fora do event loop, como no Chat.
         perfil = await asyncio.to_thread(voz.cadastrar, conteudo, audio.filename, _EXTENSOES[extensao], nome=nome,
-                                         titular=titular, termo=termo, ref_text=ref_text or None)
+                                         titular=titular, termo=termo, ref_text=ref_text or None,
+                                         dono=dono or None, operador=u["login"])
     except voz.ErroVoz as e:
         return await asyncio.to_thread(_pagina, request, erros=[str(e)], form=form,
                                        status=e.status if e.status in (400, 413) else 502)
     await asyncio.to_thread(auditoria.registrar, "voz_cadastrada", u["login"], auth.ip_cliente(request), perfil["id"],
-                            {"nome": nome, "titular": titular, "termo": termo, "duracao_s": perfil.get("duracao_s")})
+                            {"nome": nome, "titular": titular, "termo": termo, "duracao_s": perfil.get("duracao_s"),
+                             "chave_dona": dono or "painel"})
     return redirecionar("/voz", f"Voz cadastrada: {perfil['id']} ({perfil.get('duracao_s', '?')} s de amostra).")
 
 
 @router.post("/vozes/{voz_id}/remover")
 def remover(request: Request, voz_id: str, u: dict = Depends(auth.exigir_admin)):
     try:
-        voz.remover(voz_id[:40])
+        voz.remover(voz_id[:40], operador=u["login"])
     except voz.ErroVoz as e:
         return redirecionar("/voz", str(e), "erro")
     auditoria.registrar("voz_removida", u["login"], auth.ip_cliente(request), voz_id[:40], {})

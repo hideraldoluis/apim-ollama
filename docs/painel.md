@@ -208,20 +208,28 @@ pequena; resultados de ferramentas são truncados a 4 mil caracteres e a convers
 ## Voz
 
 A tela **Voz** gera áudio com os modelos de voz publicados (serviço `forge-voz`, rede `voz:8000`) e
-gerencia as vozes cadastradas pelo painel. Mesmo mecanismo do Chat: a requisição sai com a **master key**
-pelo servidor do painel (a chave nunca vai ao navegador) e não passa pelos limites de uma chave `sk-`.
+gerencia as vozes de **todas** as chaves. A geração segue o mecanismo do Chat: sai com a **master key**
+pelo servidor do painel (a chave nunca vai ao navegador) e não passa pelos limites de uma chave `sk-`. A
+lista, o cadastro e a remoção usam a rota interna `/admin/vozes` do gateway de voz (não exposta no Caddy),
+com `VOZ_INTERNAL_KEY` no `.env` do apim-ollama (mesmo valor do `.env` do forge-voz). Sem essa variável a
+tela avisa e não lista as vozes.
 
 - **Gerar áudio** (admin e leitor): voz, modelo de voz, texto (até 3000 caracteres), WAV ou MP3. Mostra o
   selo `carregado`/`fora da memória`, um cronômetro durante a geração (a primeira chamada inclui a carga
   do modelo, ~35 s), o player, o botão **Baixar** e o RTF (tempo de geração ÷ duração do áudio). Cada
   geração é uma chamada real a `/v1/audio/speech` e aparece em **Logs** (modelo, situação, duração).
-- **Vozes cadastradas:** lista de `GET /v1/voices` da master key. As vozes do painel são compartilhadas
-  entre os usuários do painel; as chaves dos consumidores cadastram e veem só as suas pela API.
-- **Cadastrar voz** (só admin): amostra WAV/MP3 de 10 a 20 s (até 5 MB), nome, transcrição, **titular** e
-  **referência do termo** (obrigatórios) e o aceite da autorização. Auditado como "Voz cadastrada (clonagem)".
+- **Vozes cadastradas:** todas as vozes do serviço, cadastradas pela API (`POST /v1/voices`) ou pelo
+  painel, com a coluna **Chave dona** (nome da chave, com link; "Painel" para as do painel).
+- **Cadastrar voz** (só admin): amostra WAV, MP3 ou M4A de 10 a 20 s (até 5 MB), **chave que vai usar a
+  voz** (opcional; só chaves ativas com modelo de voz), nome, transcrição, **titular** e **referência do
+  termo** (obrigatórios) e o aceite da autorização. Com uma chave escolhida, a voz aparece em
+  `GET /v1/voices` dessa chave e o consumidor já pode gerar com ela. Auditado como "Voz cadastrada (clonagem)".
 - **Remover** (só admin): apaga amostra e cadastro no serviço de voz. Auditado como "Voz removida".
 - Erros com a mesma tabela do cliente `forge_voz.py`: 401 chave, 403 modelo não liberado, 503 serviço
   indisponível, 429 limite, timeout na primeira chamada.
+
+Nos **Logs**, as gerações de voz mostram o texto narrado como prompt e um resumo do áudio como resposta
+(`object: "audio.speech"`, voz, formato, caracteres, duração). O áudio não é armazenado.
 
 O Caddy aceita corpo de até 6 MB só em `POST /voz/vozes` (upload da amostra); o resto do painel continua em 1 MB.
 
